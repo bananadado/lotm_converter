@@ -162,7 +162,12 @@ def fetch_all_chapters(
             force_fetch = debug and i < 3
 
             if cache_path.exists() and not force_fetch:
-                results.append(_load_json(cache_path))
+                cached = _load_json(cache_path)
+                # Volume assignment always comes from the current chapter list,
+                # not from the cached file (which may have stale values)
+                cached["volume"] = ch.get("volume", "")
+                cached["volume_index"] = ch.get("volume_index", 0)
+                results.append(cached)
                 if (i + 1) % 50 == 0:
                     print(f"[cache] {i + 1}/{total} chapters")
                 continue
