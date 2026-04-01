@@ -21,7 +21,7 @@ BASE_URL = "https://ixdzs8.com"
 BOOK_URL = f"{BASE_URL}/read/191976/"
 TOTAL_CHAPTERS = 1417
 
-CACHE_DIR = Path("cache")
+CACHE_DIR = Path("cache/ixdzs8")
 CHAPTERS_CACHE_DIR = CACHE_DIR / "chapters"
 CHAPTER_LIST_CACHE = CACHE_DIR / "chapter_list.json"
 
