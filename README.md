@@ -26,13 +26,15 @@ Scraped chapters are cached in `cache/` so the script can be resumed after inter
 
 ## Skipped chapters in precompiled files
 
-The following story chapters are missing from the precompiled EPUB/PDF on my end due to numbering irregularities and missing webpages in the source:
+The following story chapters are missing from the precompiled EPUB/PDF on my end due to missing webpages in the source:
 
-| Chapter | Title |
-|---------|-------|
-| 215 | 希望之地 |
-| 484 | 新的身份 |
-| 485 | 不对称 |
-| 565 | 知识逐人 |
-| 566 | 窥秘之眼 |
-| 567 | 衣物细节 |
+| Chapter | (page) | Title |
+|---------|--------|-------|
+| 132 | 132 | 交易（第二更) |
+| 217 | 218 | 未变的聚会（求推荐票月票... |
+| 487 | 489 | 克莱恩的猜测 |
+| 738 | 742 | 正式登场（周一求推荐票求... |
+| 953 | 959 | 世界真小 |
+| 1158 | 1165 | 风度 |
+| 1275 | 1284 | 局势的稳定 |
+| 1363 | 1373 | 见证 |
