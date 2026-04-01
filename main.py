@@ -79,6 +79,16 @@ def main():
             print(f"  {i + 1}/{len(ordered)} converted...")
     print(f"Converted {len(converted)} chapters.")
 
+    # Check for empty content
+    empty = [ch for ch in converted if not ch.get("content", "").strip()]
+    if empty:
+        print(f"\n[warn] {len(empty)} chapters have empty content:")
+        for ch in empty[:10]:
+            print(f"  p{ch['url_num']} | {ch['title']}")
+        if len(empty) > 10:
+            print(f"  ... and {len(empty) - 10} more")
+        print("  (These will be skipped in output. Use --debug to inspect HTML.)")
+
     # ── Step 5: Build output ─────────────────────────────────────────────────
     if do_epub:
         print(f"\n=== Step 5a: Build EPUB → {OUTPUT_EPUB} ===")

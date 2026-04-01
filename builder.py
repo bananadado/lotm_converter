@@ -12,53 +12,72 @@ from pathlib import Path
 def build_epub(chapters: list[dict], output_path: str, title: str = "Lord of the Mysteries"):
     from ebooklib import epub
 
+    # Filter out chapters with empty content
+    valid_chapters = [ch for ch in chapters if ch.get("content", "").strip()]
+    if len(valid_chapters) < len(chapters):
+        print(f"[epub] Skipping {len(chapters) - len(valid_chapters)} chapters with empty content")
+    chapters = valid_chapters
+
+    if not chapters:
+        print("[epub] No valid chapters to write!")
+        return
+
     book = epub.EpubBook()
     book.set_identifier("lotm-001")
     book.set_title(title)
     book.set_language("zh-TW")
     book.add_author("愛潛水的烏賊")
 
+    css_content = _epub_css().encode("utf-8")
     css = epub.EpubItem(
         uid="style",
         file_name="style/main.css",
         media_type="text/css",
-        content=_epub_css(),
+        content=css_content,
     )
     book.add_item(css)
 
     spine = ["nav"]
     toc = []
-    epub_chapters = []
 
     for i, ch in enumerate(chapters):
         ch_id = f"chap_{i:04d}"
         file_name = f"chapters/{ch_id}.xhtml"
 
+        # Escape title for XML
+        safe_title = _escape(ch.get("title", f"Chapter {i+1}"))
         content_html = _paragraphs_to_html(ch.get("content", ""))
-        body = f"""<?xml version='1.0' encoding='utf-8'?>
+
+        # Build XHTML content
+        xhtml = f"""<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="zh-TW">
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="zh-TW" lang="zh-TW">
 <head>
-  <title>{_escape(ch['title'])}</title>
+  <meta charset="utf-8"/>
+  <title>{safe_title}</title>
   <link rel="stylesheet" type="text/css" href="../style/main.css"/>
 </head>
 <body>
-  <h2 class="chapter-title">{_escape(ch['title'])}</h2>
-  {content_html}
+  <h2 class="chapter-title">{safe_title}</h2>
+{content_html}
 </body>
 </html>"""
 
         epub_ch = epub.EpubHtml(
-            title=ch["title"],
+            title=ch.get("title", f"Chapter {i+1}"),
             file_name=file_name,
             lang="zh-TW",
-            content=body,
         )
+        # Set content as bytes
+        epub_ch.set_content(xhtml.encode("utf-8"))
         epub_ch.add_item(css)
+
         book.add_item(epub_ch)
-        epub_chapters.append(epub_ch)
         spine.append(epub_ch)
-        toc.append(epub.Link(file_name, ch["title"], ch_id))
+        toc.append(epub.Link(file_name, ch.get("title", f"Chapter {i+1}"), ch_id))
+
+        if (i + 1) % 200 == 0:
+            print(f"[epub] Added {i + 1}/{len(chapters)} chapters...")
 
     book.toc = toc
     book.spine = spine
@@ -98,6 +117,9 @@ def _paragraphs_to_html(content: str) -> str:
         line = line.strip()
         if line:
             parts.append(f"  <p>{_escape(line)}</p>")
+    # Ensure non-empty content for lxml parser
+    if not parts:
+        parts.append("  <p>(內容缺失)</p>")
     return "\n".join(parts)
 
 
@@ -133,6 +155,12 @@ def _find_cjk_font() -> str | None:
 
 def build_pdf(chapters: list[dict], output_path: str, title: str = "Lord of the Mysteries"):
     from fpdf import FPDF
+
+    # Filter out chapters with empty content
+    valid_chapters = [ch for ch in chapters if ch.get("content", "").strip()]
+    if len(valid_chapters) < len(chapters):
+        print(f"[pdf] Skipping {len(chapters) - len(valid_chapters)} chapters with empty content")
+    chapters = valid_chapters
 
     font_path = _find_cjk_font()
     if not font_path:
