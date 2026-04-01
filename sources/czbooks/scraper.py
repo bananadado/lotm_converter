@@ -7,6 +7,7 @@ All results are cached to disk so scraping can be resumed after interruption.
 """
 
 import json
+import re
 import time
 import random
 from pathlib import Path
@@ -83,6 +84,11 @@ def fetch_chapter_list(debug: bool = False) -> list[dict]:
     return chapters
 
 
+def _chapter_num(title: str) -> int | None:
+    m = re.search(r"第\s*(\d+)\s*章", title)
+    return int(m.group(1)) if m else None
+
+
 def _parse_chapter_list(html: str) -> list[dict]:
     soup = BeautifulSoup(html, "html.parser")
     ul = soup.select_one("ul.nav.chapter-list, ul#chapter-list")
@@ -92,11 +98,15 @@ def _parse_chapter_list(html: str) -> list[dict]:
     chapters = []
     current_volume = ""
     volume_index = -1
+    last_num: int | None = None
 
     for li in ul.find_all("li"):
         if "volume" in li.get("class", []):
-            current_volume = li.get_text(strip=True)
-            volume_index += 1
+            name = li.get_text(strip=True)
+            if name != current_volume:  # only advance on a genuinely new volume
+                current_volume = name
+                volume_index += 1
+                last_num = None
         else:
             a = li.find("a", href=True)
             if not a:
@@ -106,8 +116,20 @@ def _parse_chapter_list(html: str) -> list[dict]:
                 href = "https:" + href
             elif not href.startswith("http"):
                 href = BASE_URL + href
+
+            title = a.get_text(strip=True)
+            num = _chapter_num(title)
+
+            # Number reset with no volume header = missing volume header on site
+            if num is not None and last_num is not None and num < last_num - 5:
+                current_volume = ""
+                volume_index += 1
+
+            if num is not None:
+                last_num = num
+
             chapters.append({
-                "title": a.get_text(strip=True),
+                "title": title,
                 "url": href,
                 "volume": current_volume,
                 "volume_index": volume_index,
