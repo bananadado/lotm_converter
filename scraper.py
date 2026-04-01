@@ -1,20 +1,26 @@
 """
 Playwright-based scraper for https://ixdzs8.com/read/191976/
 
-Handles the site's JavaScript challenge by waiting for network idle after
-navigation, then caches all results to disk so scraping can be resumed.
+Chapter list strategy:
+  1. Intercept the AJAX /clist/ request the page makes — this returns all chapters with titles.
+  2. If that yields fewer than TOTAL_CHAPTERS entries, fall back to generating p1..TOTAL_CHAPTERS.
+     Titles will then be extracted from each chapter page when content is fetched.
+
+Handles the site's JS challenge by waiting for network idle after navigation.
+All results are cached to disk so scraping can be resumed after interruption.
 """
 
 import json
 import time
 import random
-import os
 from pathlib import Path
 from bs4 import BeautifulSoup
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeout
 
 BASE_URL = "https://ixdzs8.com"
 BOOK_URL = f"{BASE_URL}/read/191976/"
+TOTAL_CHAPTERS = 1417
+
 CACHE_DIR = Path("cache")
 CHAPTERS_CACHE_DIR = CACHE_DIR / "chapters"
 CHAPTER_LIST_CACHE = CACHE_DIR / "chapter_list.json"
@@ -47,108 +53,55 @@ def _load_json(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _wait_for_challenge(page, url: str):
-    """Navigate to a URL and wait for any JS challenge redirect to complete."""
-    page.goto(url, wait_until="domcontentloaded", timeout=30000)
-    # The site redirects with ?challenge=... token; wait until that's done
-    page.wait_for_load_state("networkidle", timeout=30000)
-    # If we're still on a challenge/redirect page, wait a bit more
-    for _ in range(3):
-        if "challenge" in page.url or page.url != url and "?" in page.url:
-            page.wait_for_load_state("networkidle", timeout=15000)
-        else:
-            break
+def _chapter_url(n: int) -> str:
+    return f"{BASE_URL}/read/191976/p{n}.html"
+
+
+def _generate_all_urls() -> list[dict]:
+    """Fallback: generate p1..TOTAL_CHAPTERS without titles."""
+    return [
+        {"url_num": n, "title": "", "url": _chapter_url(n)}
+        for n in range(1, TOTAL_CHAPTERS + 1)
+    ]
 
 
 def fetch_chapter_list(debug: bool = False) -> list[dict]:
     """
-    Return list of {url_num, title, url} dicts for all chapters.
-    Uses cache if available.
+    Return list of {url_num, title, url} for all chapters.
+    Tries to get titles via AJAX interception; falls back to generating all URLs.
+    Uses disk cache if available.
     """
     _ensure_cache_dirs()
-    if CHAPTER_LIST_CACHE.exists():
-        print(f"[cache] Loading chapter list from {CHAPTER_LIST_CACHE}")
-        return _load_json(CHAPTER_LIST_CACHE)
 
-    print("[scrape] Fetching chapter list...")
-    chapters = []
+    # If debug requested, always fetch fresh to save debug HTML
+    if CHAPTER_LIST_CACHE.exists() and not debug:
+        data = _load_json(CHAPTER_LIST_CACHE)
+        print(f"[cache] Chapter list loaded ({len(data)} entries)")
+        return data
 
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        context = browser.new_context(
-            user_agent=(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/120.0.0.0 Safari/537.36"
-            )
+    print("[scrape] Fetching chapter list via network interception...")
+    chapters = _scrape_chapter_list_with_interception(debug)
+
+    if len(chapters) < TOTAL_CHAPTERS * 0.9:
+        print(
+            f"[warn] Only got {len(chapters)} chapters from AJAX "
+            f"(expected ~{TOTAL_CHAPTERS}). Falling back to generated URLs."
         )
-        page = context.new_page()
-
-        _wait_for_challenge(page, BOOK_URL)
-
-        if debug:
-            (CACHE_DIR / "book_page.html").write_text(page.content(), encoding="utf-8")
-            print(f"[debug] Saved book page HTML to {CACHE_DIR / 'book_page.html'}")
-
-        # Try to expand the full chapter list if there's a "view all" link
-        try:
-            expand_link = page.locator("a:has-text('查看完整章節目錄'), a:has-text('查看完整章节目录'), a:has-text('完整目錄'), a:has-text('完整目录')")
-            if expand_link.count() > 0:
-                expand_link.first.click()
-                page.wait_for_load_state("networkidle", timeout=15000)
-        except Exception:
-            pass
-
-        # Also try the sort toggle to ensure ascending order
-        try:
-            sort_btn = page.locator(".s-right, button:has-text('正序'), a:has-text('正序')")
-            if sort_btn.count() > 0:
-                sort_btn.first.click()
-                page.wait_for_load_state("networkidle", timeout=10000)
-        except Exception:
-            pass
-
-        html = page.content()
-        browser.close()
-
-    soup = BeautifulSoup(html, "html.parser")
-
-    # Find the chapter list container
-    chapter_list = soup.select_one(".u-chapter, .clist ul, #chapter-list, .chapter-list")
-    if chapter_list is None:
-        # Fallback: find all links matching /read/191976/p*.html
-        all_links = soup.find_all("a", href=True)
-        chapter_links = [a for a in all_links if "/read/191976/p" in a["href"]]
-    else:
-        chapter_links = chapter_list.find_all("a", href=True)
-
-    for a in chapter_links:
-        href = a["href"]
-        if not href.startswith("http"):
-            href = BASE_URL + href
-        # Extract URL number from /read/191976/p{N}.html
-        try:
-            url_num = int(href.rstrip("/").rstrip(".html").rsplit("p", 1)[-1].replace(".html", ""))
-        except (ValueError, IndexError):
-            continue
-        title = a.get_text(strip=True)
-        chapters.append({"url_num": url_num, "title": title, "url": href})
+        chapters = _generate_all_urls()
 
     chapters.sort(key=lambda c: c["url_num"])
     _save_json(CHAPTER_LIST_CACHE, chapters)
-    print(f"[scrape] Found {len(chapters)} chapters, saved to cache.")
+    print(f"[scrape] Chapter list saved ({len(chapters)} entries).")
     return chapters
 
 
-def fetch_chapter(url_num: int, url: str, debug: bool = False) -> dict | None:
+def _scrape_chapter_list_with_interception(debug: bool) -> list[dict]:
     """
-    Fetch a single chapter's title and content. Returns cached result if available.
-    Returns None on unrecoverable failure.
+    Load the book page with Playwright, intercept AJAX responses that look like
+    chapter lists, and parse them. Also tries clicking a "view all" link.
     """
-    _ensure_cache_dirs()
-    cache_path = CHAPTERS_CACHE_DIR / f"{url_num}.json"
-    if cache_path.exists():
-        return _load_json(cache_path)
+    chapters = []
+    ajax_bodies: list[str] = []
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
@@ -160,81 +113,111 @@ def fetch_chapter(url_num: int, url: str, debug: bool = False) -> dict | None:
             )
         )
         page = context.new_page()
-        result = None
 
-        for attempt in range(3):
+        # Intercept responses that look like chapter lists
+        def on_response(response):
+            url = response.url
+            if any(kw in url for kw in ("clist", "chapter", "catalog", "catalog")):
+                try:
+                    body = response.text()
+                    if body and len(body) > 200:
+                        ajax_bodies.append(body)
+                except Exception:
+                    pass
+
+        page.on("response", on_response)
+
+        # Navigate and wait for JS challenge to resolve
+        page.goto(BOOK_URL, wait_until="domcontentloaded", timeout=30000)
+        page.wait_for_load_state("networkidle", timeout=30000)
+
+        # Try to click a "view all chapters" link
+        for text in ["查看完整章節目錄", "查看完整章节目录", "完整目錄", "完整目录", "全部章節", "全部章节"]:
             try:
-                _wait_for_challenge(page, url)
-
-                if debug and url_num <= 2:
-                    debug_path = CACHE_DIR / f"chapter_{url_num}_debug.html"
-                    debug_path.write_text(page.content(), encoding="utf-8")
-                    print(f"[debug] Saved chapter {url_num} HTML to {debug_path}")
-
-                html = page.content()
-                result = _parse_chapter(html, url_num)
-                if result:
+                loc = page.get_by_text(text, exact=False)
+                if loc.count() > 0:
+                    loc.first.click()
+                    page.wait_for_load_state("networkidle", timeout=15000)
                     break
-            except PlaywrightTimeout:
-                print(f"[warn] Timeout on chapter {url_num}, attempt {attempt + 1}/3")
-                time.sleep(2)
-            except Exception as e:
-                print(f"[warn] Error on chapter {url_num}, attempt {attempt + 1}/3: {e}")
-                time.sleep(2)
+            except Exception:
+                pass
 
+        if debug:
+            (CACHE_DIR / "book_page.html").write_text(page.content(), encoding="utf-8")
+            print(f"[debug] Saved book page HTML → cache/book_page.html")
+
+        # Parse whatever is in the page DOM
+        html = page.content()
         browser.close()
 
-    if result:
-        _save_json(cache_path, result)
-    else:
-        print(f"[error] Failed to fetch chapter {url_num} ({url})")
+    # Try parsing AJAX responses first
+    for body in ajax_bodies:
+        parsed = _try_parse_ajax_chapter_list(body)
+        if len(parsed) > len(chapters):
+            chapters = parsed
 
-    return result
+    # Also try parsing the DOM
+    dom_chapters = _parse_chapter_list_html(html)
+    if len(dom_chapters) > len(chapters):
+        chapters = dom_chapters
+
+    return chapters
 
 
-def _parse_chapter(html: str, url_num: int) -> dict | None:
-    """Extract title and content from chapter page HTML."""
+def _try_parse_ajax_chapter_list(body: str) -> list[dict]:
+    """Try to parse a chapter list from an AJAX response (JSON or HTML)."""
+    chapters = []
+
+    # Try JSON
+    try:
+        data = json.loads(body)
+        # Common patterns: list of objects, or nested under a key
+        items = data if isinstance(data, list) else data.get("data") or data.get("list") or []
+        for item in items:
+            if isinstance(item, dict):
+                url_num = int(item.get("id") or item.get("num") or item.get("chapter_id") or 0)
+                title = item.get("title") or item.get("name") or item.get("chapter_name") or ""
+                if url_num:
+                    chapters.append({"url_num": url_num, "title": title, "url": _chapter_url(url_num)})
+        return chapters
+    except Exception:
+        pass
+
+    # Try HTML
+    return _parse_chapter_list_html(body)
+
+
+def _parse_chapter_list_html(html: str) -> list[dict]:
+    """Extract chapter links from HTML (list page or inline DOM)."""
     soup = BeautifulSoup(html, "html.parser")
 
-    # Find title
-    title = None
-    for sel in TITLE_SELECTORS:
-        el = soup.select_one(sel)
-        if el and el.get_text(strip=True):
-            title = el.get_text(strip=True)
-            break
-    if not title:
-        title = f"第{url_num}章"  # fallback
+    # Try known containers first, then fall back to any matching links
+    container = soup.select_one(".u-chapter, .clist ul, #chapter-list, .chapter-list, .list-chapter")
+    links = container.find_all("a", href=True) if container else []
 
-    # Find content
-    content_el = None
-    for sel in CONTENT_SELECTORS:
-        el = soup.select_one(sel)
-        if el and len(el.get_text(strip=True)) > 100:
-            content_el = el
-            break
+    if not links:
+        links = [
+            a for a in soup.find_all("a", href=True)
+            if "/read/191976/p" in a.get("href", "")
+        ]
 
-    if content_el is None:
-        return None
+    chapters = []
+    for a in links:
+        href = a["href"]
+        if not href.startswith("http"):
+            href = BASE_URL + href
+        try:
+            url_num = int(href.rstrip("/").replace(".html", "").rsplit("p", 1)[-1])
+        except (ValueError, IndexError):
+            continue
+        chapters.append({"url_num": url_num, "title": a.get_text(strip=True), "url": href})
 
-    # Extract paragraphs, preserving line breaks
-    paragraphs = []
-    for elem in content_el.find_all(["p", "br"]):
-        text = elem.get_text(strip=True)
-        if text:
-            paragraphs.append(text)
+    return chapters
 
-    # If no <p> tags, fall back to splitting on newlines
-    if not paragraphs:
-        raw = content_el.get_text(separator="\n")
-        paragraphs = [line.strip() for line in raw.splitlines() if line.strip()]
 
-    content = "\n".join(paragraphs)
-    if not content:
-        return None
-
-    return {"url_num": url_num, "title": title, "content": content}
-
+# ---------------------------------------------------------------------------
+# Chapter content fetching
+# ---------------------------------------------------------------------------
 
 def fetch_all_chapters(
     chapter_list: list[dict],
@@ -242,13 +225,13 @@ def fetch_all_chapters(
     delay: float = 1.5,
 ) -> list[dict]:
     """
-    Fetch content for every chapter in chapter_list.
-    Skips cached chapters. Returns list of successfully fetched chapter dicts.
+    Fetch title + content for every chapter in chapter_list.
+    Skips chapters already cached. Returns list of successfully fetched dicts.
     """
+    _ensure_cache_dirs()
     results = []
     total = len(chapter_list)
 
-    # Reuse a single browser instance for efficiency
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         context = browser.new_context(
@@ -264,41 +247,43 @@ def fetch_all_chapters(
             url_num = ch["url_num"]
             cache_path = CHAPTERS_CACHE_DIR / f"{url_num}.json"
 
-            if cache_path.exists():
+            # When debug, force-fetch first 3 chapters to save debug HTML
+            force_fetch = debug and i < 3
+
+            if cache_path.exists() and not force_fetch:
                 results.append(_load_json(cache_path))
                 if (i + 1) % 50 == 0:
-                    print(f"[cache] {i + 1}/{total} chapters loaded from cache")
+                    print(f"[cache] {i + 1}/{total} chapters")
                 continue
 
-            print(f"[scrape] {i + 1}/{total} — Chapter {url_num}: {ch['title']}")
+            print(f"[scrape] {i + 1}/{total} — p{url_num}: {ch.get('title') or '(fetching title from page)'}")
             result = None
 
             for attempt in range(3):
                 try:
-                    _wait_for_challenge_page(page, ch["url"])
+                    _navigate_and_wait(page, ch["url"])
 
-                    if debug and i < 2:
+                    if debug and i < 3:
                         debug_path = CACHE_DIR / f"chapter_{url_num}_debug.html"
                         debug_path.write_text(page.content(), encoding="utf-8")
+                        print(f"  [debug] Saved HTML → {debug_path}")
 
-                    html = page.content()
-                    result = _parse_chapter(html, url_num)
+                    result = _parse_chapter(page.content(), url_num)
                     if result:
                         break
                 except PlaywrightTimeout:
                     print(f"  [warn] Timeout, attempt {attempt + 1}/3")
                     time.sleep(2)
                 except Exception as e:
-                    print(f"  [warn] Error: {e}, attempt {attempt + 1}/3")
+                    print(f"  [warn] {e}, attempt {attempt + 1}/3")
                     time.sleep(2)
 
             if result:
                 _save_json(cache_path, result)
                 results.append(result)
             else:
-                print(f"  [error] Skipping chapter {url_num}")
+                print(f"  [error] Skipping p{url_num}")
 
-            # Random delay to be polite
             time.sleep(delay + random.uniform(0, 0.5))
 
         browser.close()
@@ -306,12 +291,52 @@ def fetch_all_chapters(
     return results
 
 
-def _wait_for_challenge_page(page, url: str):
-    """Shared page version of _wait_for_challenge (no browser creation)."""
+def _navigate_and_wait(page, url: str):
     page.goto(url, wait_until="domcontentloaded", timeout=30000)
     page.wait_for_load_state("networkidle", timeout=30000)
+    # Handle JS challenge redirect loop
     for _ in range(3):
         if "challenge" in page.url:
             page.wait_for_load_state("networkidle", timeout=15000)
         else:
             break
+
+
+def _parse_chapter(html: str, url_num: int) -> dict | None:
+    """Extract title and content from a chapter page."""
+    soup = BeautifulSoup(html, "html.parser")
+
+    title = None
+    for sel in TITLE_SELECTORS:
+        el = soup.select_one(sel)
+        if el and el.get_text(strip=True):
+            title = el.get_text(strip=True)
+            break
+    if not title:
+        title = f"第{url_num}章"
+
+    content_el = None
+    for sel in CONTENT_SELECTORS:
+        el = soup.select_one(sel)
+        if el and len(el.get_text(strip=True)) > 100:
+            content_el = el
+            break
+
+    if content_el is None:
+        return None
+
+    paragraphs = []
+    for elem in content_el.find_all(["p", "br"]):
+        text = elem.get_text(strip=True)
+        if text:
+            paragraphs.append(text)
+
+    if not paragraphs:
+        raw = content_el.get_text(separator="\n")
+        paragraphs = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+
+    content = "\n".join(paragraphs)
+    if not content:
+        return None
+
+    return {"url_num": url_num, "title": title, "content": content}
