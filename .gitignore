@@ -211,3 +211,8 @@ __marimo__/
 
 # ignore generated chapter cache
 cache/
+
+# ignore output files (copyrighted content)
+out/
+*.epub
+*.pdf

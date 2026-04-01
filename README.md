@@ -1,6 +1,8 @@
 # Lord of the Mysteries Converter
 
-Scrapes [ixdzs8.com](https://ixdzs8.com/read/191976/) and builds a Traditional Chinese EPUB and PDF of 詭秘之主.
+Scrapes a Chinese novel reading site (book ID 191976) and builds a Traditional Chinese EPUB and PDF of 詭秘之主.
+
+> **Disclaimer:** For personal use only. This tool does not distribute any copyrighted content. The novel 詭秘之主 is the property of 爱潜水的乌贼.
 
 ## How to run
 
@@ -24,7 +26,7 @@ Scraped chapters are cached in `cache/` so the script can be resumed after inter
 
 ## Skipped chapters in precompiled files
 
-The following story chapters are missing from the precompiled EPUB/PDF due to numbering irregularities and missing webpages in the source:
+The following story chapters are missing from the precompiled EPUB/PDF on my end due to numbering irregularities and missing webpages in the source:
 
 | Chapter | Title |
 |---------|-------|
