@@ -20,8 +20,6 @@ CHAPTER_PATTERNS = [
     r"第\s*(\d+)\s*章",    # 第10章, 第 10 章
     r"第\s*(\d+)\s*张",    # 第10张 (typo: 张 instead of 章)
     r"弟\s*(\d+)\s*章",    # 弟10章 (typo: 弟 instead of 第)
-    r"^(\d+)\s*[\.、．]\s*第",  # 10. 第xxx
-    r"^(\d+)\s*[\.、．]",       # 10. xxx (number prefix)
 ]
 
 
