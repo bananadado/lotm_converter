@@ -20,8 +20,9 @@ from filter import filter_and_order
 from converter import convert_chapter
 from builder import build_epub, build_pdf
 
-OUTPUT_EPUB = "lord_of_the_mysteries.epub"
-OUTPUT_PDF = "lord_of_the_mysteries.pdf"
+OUT_DIR = "out"
+OUTPUT_EPUB = f"{OUT_DIR}/lord_of_the_mysteries.epub"
+OUTPUT_PDF = f"{OUT_DIR}/lord_of_the_mysteries.pdf"
 NOVEL_TITLE = "詭秘之主"
 
 
@@ -90,6 +91,9 @@ def main():
         print("  (These will be skipped in output. Use --debug to inspect HTML.)")
 
     # ── Step 5: Build output ─────────────────────────────────────────────────
+    import os
+    os.makedirs(OUT_DIR, exist_ok=True)
+
     if do_epub:
         print(f"\n=== Step 5a: Build EPUB → {OUTPUT_EPUB} ===")
         build_epub(converted, OUTPUT_EPUB, title=NOVEL_TITLE)
