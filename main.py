@@ -15,8 +15,8 @@ Options:
 import argparse
 import shutil
 
-from scraper import fetch_chapter_list, fetch_all_chapters, CACHE_DIR
-from filter import filter_and_order
+from sources.ixdzs8.scraper import fetch_chapter_list, fetch_all_chapters, CACHE_DIR
+from sources.ixdzs8.filter import filter_and_order
 from converter import convert_chapter
 from builder import build_epub, build_pdf
 
