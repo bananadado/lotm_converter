@@ -3,6 +3,7 @@
 Scrapes Chinese novel reading sites and builds a Traditional Chinese EPUB and PDF of 詭秘之主.
 
 > **Disclaimer:** For personal use only. This tool does not distribute any copyrighted content. The novel 詭秘之主 is the property of 爱潜水的乌贼.
+> Also probably like 70% vibe coded icl :D
 
 ## How to run
 
